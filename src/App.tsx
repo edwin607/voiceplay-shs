@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PIPELINES, Pipeline } from './pipelines';
 import { VOICES } from './voices';
 import './App.css';
@@ -10,30 +10,43 @@ declare global {
   }
 }
 
-const PipelineCard: React.FC<{ pipeline: Pipeline }> = ({ pipeline }) => {
+const PipelineCard: React.FC<{ pipeline: Pipeline, user: any }> = ({ pipeline, user }) => {
   const [text, setText] = useState(pipeline.tagline);
   const [selectedVoice, setSelectedVoice] = useState(VOICES[0].id);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleGenerate = async () => {
+    if (!user) {
+      setError('Please sign in to Puter first.');
+      return;
+    }
+
     setIsGenerating(true);
     setError(null);
     try {
-      // Use window.puter (from CDN) as primary, or fallback to imported puter if needed
       const puterClient = window.puter;
       if (!puterClient) {
-        throw new Error('Puter.js not loaded. Please ensure you have an internet connection.');
+        throw new Error('Puter.js not loaded.');
       }
+
+      console.log(`Generating audio for ${pipeline.name} with voice ${selectedVoice}...`);
 
       const audio = await puterClient.ai.txt2speech(text, {
         provider: 'elevenlabs',
         voice: selectedVoice,
         model: 'eleven_multilingual_v2'
       });
-      audio.play();
+
+      console.log('Audio generated successfully:', audio);
+      
+      if (audio && typeof audio.play === 'function') {
+        await audio.play();
+      } else {
+        throw new Error('Received invalid audio object from Puter.');
+      }
     } catch (err: any) {
-      console.error(err);
+      console.error('Generation error:', err);
       setError(err.message || 'Failed to generate audio');
     } finally {
       setIsGenerating(false);
@@ -69,10 +82,10 @@ const PipelineCard: React.FC<{ pipeline: Pipeline }> = ({ pipeline }) => {
       <button 
         className="generate-btn" 
         onClick={handleGenerate} 
-        disabled={isGenerating}
-        style={{ backgroundColor: pipeline.color }}
+        disabled={isGenerating || !user}
+        style={{ backgroundColor: user ? pipeline.color : '#333' }}
       >
-        {isGenerating ? 'Generating...' : 'Generate & Play'}
+        {isGenerating ? 'Generating...' : user ? 'Generate & Play' : 'Sign in to Play'}
       </button>
 
       {error && <p className="error-msg">{error}</p>}
@@ -81,16 +94,64 @@ const PipelineCard: React.FC<{ pipeline: Pipeline }> = ({ pipeline }) => {
 };
 
 function App() {
+  const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const checkUser = async () => {
+      try {
+        if (window.puter) {
+          const u = await window.puter.auth.getUser();
+          setUser(u);
+        }
+      } catch (err) {
+        console.log('User not signed in or error fetching user');
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    // Poll for puter availability
+    const timer = setInterval(() => {
+      if (window.puter) {
+        clearInterval(timer);
+        checkUser();
+      }
+    }, 500);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  const handleLogin = async () => {
+    try {
+      const u = await window.puter.auth.signIn();
+      setUser(u);
+    } catch (err: any) {
+      alert('Login failed: ' + err.message);
+    }
+  };
+
+  if (loading) {
+    return <div className="loading">Initializing Spite House...</div>;
+  }
+
   return (
     <div className="app-container">
       <header>
+        <div className="top-bar">
+          {user ? (
+            <span className="user-info">Logged in as {user.username}</span>
+          ) : (
+            <button className="login-btn" onClick={handleLogin}>Log in to Puter</button>
+          )}
+        </div>
         <h1>Spite House</h1>
         <p className="subtitle">Voice Creator Dashboard</p>
       </header>
 
       <main className="pipeline-grid">
         {PIPELINES.map(pipeline => (
-          <PipelineCard key={pipeline.id} pipeline={pipeline} />
+          <PipelineCard key={pipeline.id} pipeline={pipeline} user={user} />
         ))}
       </main>
 
